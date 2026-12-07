@@ -16,6 +16,7 @@ from pyAgxArm import (
 )
 from rclpy.node import Node
 from rclpy.executors import ExternalShutdownException
+from rclpy.qos import qos_profile_sensor_data, qos_profile_system_default
 from sensor_msgs.msg import JointState
 from diagnostic_msgs.msg import DiagnosticArray, DiagnosticStatus, KeyValue
 from builtin_interfaces.msg import Time
@@ -358,6 +359,7 @@ class AgxArmRosNode(Node):
         self._status_timer = self.create_timer(1.0 / 30.0, self._publish_status)
 
     def _setup_subscribers(self):
+        qos_every_tick = qos_profile_sensor_data
         self.create_subscription(
             JointState, "control/joint_states", self._joint_states_callback, 1
         )
@@ -374,14 +376,14 @@ class AgxArmRosNode(Node):
             PoseArray, "control/move_c", self._move_c_callback, 1
         )
         self.create_subscription(
-            JointState, "control/move_js", self._move_js_callback, 1
+            JointState, "control/move_js", self._move_js_callback, qos_every_tick
         )
         if hasattr(self.agx_arm, "move_cpv_pos"):
             self.create_subscription(
                 JointState, "control/move_cpv", self._move_cpv_callback, 1
             )
         self.create_subscription(
-            MoveMITMsg, "control/move_mit", self._move_mit_callback, 1
+            MoveMITMsg, "control/move_mit", self._move_mit_callback, qos_every_tick
         )
         if self.hand is not None and self.effector_type == "revo2":
             self.create_subscription(
