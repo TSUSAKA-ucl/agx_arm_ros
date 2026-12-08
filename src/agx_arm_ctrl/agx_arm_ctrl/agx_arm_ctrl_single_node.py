@@ -80,6 +80,20 @@ from typing import TYPE_CHECKING
 if TYPE_CHECKING:
     from pyAgxArm.api.agx_arm_factory import PiperCanDefaultConfig
 
+# ---------------------------------------------------------------------------
+# Per-joint sign correction (+1 / -1), applied ONLY when arm_type == "piper".
+# Index 0 -> joint1 ... index 5 -> joint6.
+#   MOVE_MIT_SIGN_PIPER: applied to p_des, v_des and torque(t_ff) of
+#                        control/move_mit
+#   MOVE_JS_SIGN_PIPER : applied to the joint position targets of
+#                        control/move_js (move_js takes positions only)
+# NOTE: these are experimental test values. Set an entry to 1 to disable the
+# flip for that joint.
+# ---------------------------------------------------------------------------
+MOVE_MIT_SIGN_PIPER = (-1, -1, 1, -1, 1, -1)
+MOVE_JS_SIGN_PIPER = (-1, -1, 1, -1, 1, -1)
+
+
 class AgxArmRosNode(Node):
 
     _STATUS_TIMEOUT_S = 2.0
@@ -173,6 +187,12 @@ class AgxArmRosNode(Node):
         ### variables
         self.is_piper = "piper" in self.arm_type
         self.is_nero = "nero" in self.arm_type
+        # sign tables; all +1 unless arm_type is exactly "piper"
+        self.move_mit_sign = [1.0] * 7
+        self.move_js_sign = [1.0] * 7
+        if self.arm_type == "piper":
+            self.move_mit_sign = [float(v) for v in MOVE_MIT_SIGN_PIPER]
+            self.move_js_sign = [float(v) for v in MOVE_JS_SIGN_PIPER]
         self.is_switch_seamlessly = True
         self.is_mit_mode = False
         self.enable_flag = False
@@ -188,6 +208,9 @@ class AgxArmRosNode(Node):
         self.get_logger().info(f"arm_type: {self.arm_type}")
         self.get_logger().info(f"auto_enable: {self.auto_enable}")
         self.get_logger().info(f"fast_mode: {self.fast_mode}")
+        if self.arm_type == "piper":
+            self.get_logger().info(f"move_mit_sign: {self.move_mit_sign[:6]}")
+            self.get_logger().info(f"move_js_sign: {self.move_js_sign[:6]}")
         if 0 < self.speed_percent <= 100:
             self.get_logger().info(f"speed_percent: {self.speed_percent}")
         if self.fw_version:
@@ -991,6 +1014,9 @@ class AgxArmRosNode(Node):
         }
         if arm_joints:
             joints = [arm_joints.get(name, 0) for name in self.arm_joint_names]
+            joints = [
+                q * self.move_js_sign[i] for i, q in enumerate(joints)
+            ]
             self.agx_arm.move_js(joints)
             self.is_mit_mode = True
         self._control_gripper_joint(joint_pos, joint_effort)
@@ -1064,13 +1090,20 @@ class AgxArmRosNode(Node):
             return
         
         for i in range(len(msg.joint_index)):
+            joint_index = msg.joint_index[i]
+            # sign correction (1-based joint_index); +1 if out of table range
+            sign = (
+                self.move_mit_sign[joint_index - 1]
+                if 1 <= joint_index <= len(self.move_mit_sign)
+                else 1.0
+            )
             params = {
-                "joint_index": msg.joint_index[i],
-                "p_des": msg.p_des[i],
-                "v_des": msg.v_des[i],
+                "joint_index": joint_index,
+                "p_des": msg.p_des[i] * sign,
+                "v_des": msg.v_des[i] * sign,
                 "kp": msg.kp[i],
                 "kd": msg.kd[i],
-                "t_ff": msg.torque[i],
+                "t_ff": msg.torque[i] * sign,
             }
             
             self.agx_arm.move_mit(**params)
